@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>E-Commerce API Tester</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; }
+    h2 { margin-top: 28px; border-bottom: 1px solid #ddd; padding-bottom: 6px; }
+    input, select, button { padding: 6px 10px; margin: 4px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+    pre { background: #f5f5f5; padding: 12px; border-radius: 6px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <h1>E-Commerce System Test Page</h1>
+  <button onclick="checkHealth()">Check DB Health</button>
+  <button onclick="loadAll()">Refresh All Data</button>
+
+  <h2>Products</h2>
+  <div>
+    <input id="pName" placeholder="Product name" />
+    <input id="pPrice" type="number" step="0.01" placeholder="Price" />
+    <input id="pStock" type="number" placeholder="Stock" />
+    <button onclick="createProduct()">Add Product</button>
+  </div>
+  <table id="productsTable">
+    <thead><tr><th>ID</th><th>Name</th><th>Price</th><th>Stock</th><th>Action</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>Create Order (Transaction + Stock Deduction)</h2>
+  <div>
+    <label>Customer: <select id="orderCustomer"></select></label>
+    <label>Employee: <select id="orderEmployee"><option value="">None</option></select></label>
+    <br />
+    <label>Product: <select id="orderProduct"></select></label>
+    <input id="orderQty" type="number" min="1" value="1" />
+    <button onclick="placeOrder()">Place Order</button>
+  </div>
+
+  <h2>Orders</h2>
+  <table id="ordersTable">
+    <thead><tr><th>ID</th><th>Customer</th><th>Employee</th><th>Total</th><th>Status</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>Customers & Employees</h2>
+  <p id="summaryText"></p>
+
+  <h2>API Response Log</h2>
+  <pre id="logBox">Ready.</pre>
+
+  <script>
+    const log = (data) => {
+      document.getElementById('logBox').textContent =
+        typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+    };
+
+    async function checkHealth() {
+      const res = await fetch('/api/health');
+      log({ status: res.status, body: await res.json() });
+    }
+
+    async function loadProducts() {
+      const res = await fetch('/api/products');
+      const rows = await res.json();
+      const tbody = document.querySelector('#productsTable tbody');
+      const prodSelect = document.getElementById('orderProduct');
+      tbody.innerHTML = '';
+      prodSelect.innerHTML = '';
+
+      rows.forEach((p) => {
+        tbody.innerHTML += `
+          <tr>
+            <td>${p.id}</td>
+            <td>${p.name}</td>
+            <td>${p.price}</td>
+            <td>${p.stock}</td>
+            <td><button onclick="deleteProduct(${p.id})">Delete</button></td>
+          </tr>`;
+        prodSelect.innerHTML += `<option value="${p.id}">${p.name} (stock: ${p.stock}, $${p.price})</option>`;
+      });
+    }
+
+    async function createProduct() {
+      const name = document.getElementById('pName').value.trim();
+      const price = Number(document.getElementById('pPrice').value);
+      const stock = Number(document.getElementById('pStock').value);
+      const res = await fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, price, stock }),
+      });
+      const data = res.status === 204 ? null : await res.json();
+      log({ status: res.status, body: data });
+      if (res.ok) loadProducts();
+    }
+
+    async function deleteProduct(id) {
+      const res = await fetch(`/api/products/${id}`, { method: 'DELETE' });
+      log({ status: res.status, message: res.status === 204 ? 'Deleted' : await res.text() });
+      if (res.ok) loadProducts();
+    }
+
+    async function loadCustomersAndEmployees() {
+      const [cRes, eRes] = await Promise.all([fetch('/api/customers'), fetch('/api/employees')]);
+      const customers = await cRes.json();
+      const employees = await eRes.json();
+
+      const cSel = document.getElementById('orderCustomer');
+      const eSel = document.getElementById('orderEmployee');
+      cSel.innerHTML = customers.map((c) => `<option value="${c.id}">${c.full_name} (#${c.id})</option>`).join('');
+      eSel.innerHTML = '<option value="">None</option>' +
+        employees.map((e) => `<option value="${e.id}">${e.full_name} (${e.role})</option>`).join('');
+
+      document.getElementById('summaryText').textContent =
+        `Customers: ${customers.map(c => c.full_name).join(', ')} | Employees: ${employees.map(e => e.full_name).join(', ')}`;
+    }
+
+    async function loadOrders() {
+      const res = await fetch('/api/orders');
+      const rows = await res.json();
+      const tbody = document.querySelector('#ordersTable tbody');
+      tbody.innerHTML = '';
+      rows.forEach((o) => {
+        tbody.innerHTML += `
+          <tr>
+            <td>${o.id}</td>
+            <td>${o.customer_name || o.customer_id}</td>
+            <td>${o.employee_name || '-'}</td>
+            <td>${o.total_amount}</td>
+            <td>${o.status}</td>
+          </tr>`;
+      });
+    }
+
+    async function placeOrder() {
+      const customer_id = Number(document.getElementById('orderCustomer').value);
+      const empVal = document.getElementById('orderEmployee').value;
+      const employee_id = empVal ? Number(empVal) : null;
+      const product_id = Number(document.getElementById('orderProduct').value);
+      const quantity = Number(document.getElementById('orderQty').value);
+
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer_id,
+          employee_id,
+          items: [{ product_id, quantity }],
+        }),
+      });
+      const data = await res.json();
+      log({ status: res.status, body: data });
+      if (res.ok) {
+        loadProducts();
+        loadOrders();
+      }
+    }
+
+    async function loadAll() {
+      await Promise.all([loadProducts(), loadCustomersAndEmployees(), loadOrders()]);
+    }
+
+    loadAll();
+  </script>
+</body>
+</html> 
